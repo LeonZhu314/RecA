@@ -1,0 +1,5 @@
+[global]
+# Send each UI element in full on reruns. A hash-only reference can outlive
+# the browser copy during navigation and cause a fatal Cached ForwardMsg MISS.
+# This byte threshold is above the maximum size of a WebSocket message.
+minCachedMessageSize = 2147483648

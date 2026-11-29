@@ -66,6 +66,34 @@ Pour ces deux méthodes, copier aussi `models/comparison/` sur le portable ou
 exécuter `python scripts/prepare_comparison_maps.py` avec les données locales
 et les embeddings du projet. Les deux cartes fonctionnent ensuite hors ligne.
 
+**Implicit ALS** apprend des facteurs latents sur les interactions positives et calcule le
+vecteur de chaque nouveau profil à partir de ses titres. **RP³β** utilise un parcours
+profil → animé → spectateur → animé, avec une pénalité liée à l’audience du titre
+candidat. Pour entraîner ces deux méthodes, produire leurs cartes et mesurer leurs
+scores sur les splits de validation et de test du catalogue de la démo :
+
+```powershell
+python scripts/prepare_profile_models.py als
+python scripts/prepare_profile_models.py rp3beta
+```
+
+Les archives générées dans `models/comparison/` sont aussi à copier sur le portable de démo.
+
+**Hybrid Ranker** réunit jusqu’à 100 candidats par méthode (EASE, Item-KNN,
+Synopsis BGE, ALS implicite et RP³β). Les exclusions de séries, l’originalité et
+la note minimale s’appliquent avant cette sélection dans la démo. LightGBM classe
+l’union à partir des cinq scores, des cinq rangs et de la taille pondérée du profil.
+La colonne « Strongest EASE contribution » indique le favori qui soutient le plus
+le candidat dans la composante EASE. La carte t-SNE compare les classements
+hybrides obtenus en choisissant chaque animé seul comme favori.
+
+Après préparation des cinq modèles, lancer `python scripts/prepare_hybrid.py`
+pour régénérer `models/comparison/hybrid.npz`, la carte et les mesures. Les modèles
+de base ont appris sur les 90 000 profils d’entraînement. Les scores de validation
+du reclasseur sont calculés en deux plis sur 5 000 autres profils, chaque profil étant
+évalué par un reclasseur qui ne l’a pas vu. Le reclasseur de la démo apprend ensuite
+sur ces 5 000 profils et est évalué sur les 5 000 profils du test final.
+
 La carte **EASE** place chaque série à partir de la moyenne des lignes
 de la matrice EASE de ses saisons. Les coefficients internes à la série sont mis
 à zéro, puis les vecteurs normalisés sont réduits par SVD (48 dimensions) et
@@ -85,7 +113,7 @@ Les cartes et les listes fonctionnent également sans le service de chat.
 
 À chaque question, le conseiller interprète la demande, effectue une recherche
 locale dans tout le catalogue admissible et combine les résultats avec ceux des
-trois méthodes disponibles, indépendamment des cartes affichées. Une deuxième
+méthodes disponibles, indépendamment des cartes affichées. Une deuxième
 requête produit la réponse à partir des fiches retenues, des rangs, des mesures
 de validation et d'un résumé des préférences. Les requêtes transmettent à ArcBench
 la question et le contexte récent de la conversation. Les identifiants de compte
@@ -220,6 +248,9 @@ de test. Leurs listes contenaient 263 139 titres masqués au total.
 | --- | ---: | ---: | ---: | ---: |
 | Popularité | 0,2999 | 0,3300 | 0,8022 | 1,52 % |
 | EASE | 0,7328 | 0,7625 | 0,9714 | 53,11 % |
+| Hybrid Ranker (5 méthodes) | 0,7413 | 0,7689 | 0,9750 | 48,70 % |
+| ALS implicite | 0,5602 | 0,5914 | 0,9550 | 45,46 % |
+| RP³β | 0,4058 | 0,4401 | 0,9070 | 8,53 % |
 
 EASE retrouve au moins un titre masqué parmi ses dix suggestions pour 97,14 % des
 utilisateurs de test. L'évaluation utilise tout l'historique visible de chaque profil.

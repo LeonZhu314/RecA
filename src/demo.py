@@ -1,11 +1,17 @@
 """Lancer avec python -m streamlit run src/demo.py."""
 
+from pathlib import Path
+
 import streamlit as st
+
+from ui_terms import expanded
 
 if __name__ == "__main__":
     st.set_page_config(page_title="Anime recommendations", page_icon="🎬", layout="wide",
-                       initial_sidebar_state="expanded")
+                       initial_sidebar_state="collapsed" if st.session_state.get("recommendation_page") == "Results"
+                       else "expanded")
     # Appliquer le style avant le chargement des bibliothèques et des modèles.
+    st.html(Path(__file__).with_name("loading_screen.css"))
     st.html("""
     <style>
     .st-key-adviser_launcher {
@@ -13,32 +19,6 @@ if __name__ == "__main__":
         top: 0;
         z-index: 2;
         background: var(--secondary-background-color, inherit);
-    }
-    [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"] {
-        display: block;
-        width: 5rem;
-        height: 0.4rem;
-        margin: 0;
-        overflow: hidden;
-        border-radius: 1rem;
-        background: #c3d3f5;
-    }
-    [data-testid="stStatusWidgetRunningIcon"] > * { display: none; }
-    [data-testid="stStatusWidgetRunningIcon"]::after {
-        content: "";
-        display: block;
-        height: 100%;
-        width: 40%;
-        border-radius: inherit;
-        background: #1247dc;
-        animation: anime-loading 1.2s ease-in-out infinite alternate;
-    }
-    @keyframes anime-loading {
-        from { transform: translateX(0); }
-        to { transform: translateX(150%); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-        [data-testid="stStatusWidgetRunningIcon"]::after { animation: none; }
     }
     </style>
     """)
@@ -48,10 +28,11 @@ import pandas as pd
 import json
 
 import config
+import demo_methods
 import mal_profile as mal
 import ease_map
 import anime_chat
-from series import CatalogueSeries
+from demo_maps import charger_carte, charger_modele, charger_series
 
 
 @st.cache_resource
@@ -103,7 +84,7 @@ def choisir_liste(catalogue):
                     st.rerun()
                 except mal.ProfileError as exc:
                     st.error(str(exc))
-        fichier = st.file_uploader("Import a MAL anime export (.xml or .xml.gz)", type=["xml", "gz"])
+        fichier = st.file_uploader("Import a MyAnimeList anime export (.xml or .xml.gz)", type=["xml", "gz"])
         if fichier is not None:
             try:
                 st.session_state.mal_entries = mal.read_export(fichier.getvalue())
@@ -127,63 +108,12 @@ def choisir_liste(catalogue):
 
 
 @st.cache_resource
-def charger_modele(chemin, modification):
-    with np.load(chemin, allow_pickle=False) as archive:
-        poids = archive["weights"]
-        ids = archive["mal_ids"]
-        titres = archive["titles"]
-        source = str(archive["source"].item())
-    if poids.shape != (len(ids), len(ids)) or len(titres) != len(ids):
-        raise ValueError("Model weights and catalogue have inconsistent dimensions.")
-    return poids, ids, titres, source
-
-
-@st.cache_resource
-def charger_series(ids, chemin, modification):
-    return CatalogueSeries(ids, chemin)
-
-
-@st.cache_data
-def charger_notes(fichier, modification):
-    notes = pd.read_csv(fichier, usecols=["mal_id", "score"]).dropna(subset=["score"])
-    return notes.set_index("mal_id")["score"].to_dict()
-
-
-@st.cache_data
-def charger_audiences(_catalogue, groupes, date_series, date_donnees):
-    return _catalogue.audiences(config.ANIME_CSV)
-
-
-@st.cache_resource
-def charger_positions(_poids, _catalogue, modele, date_modele, date_series):
-    fichier = config.RESULTS_DIR / "embeddings" / "espace_ease.npz"
-    return ease_map.positions(_poids, _catalogue, fichier)
-
-
-@st.cache_resource
-def charger_comparaison(fichier, modification, ids, series, source):
-    import scipy.sparse as sp
-    with np.load(fichier, allow_pickle=False) as data:
-        if (data["source"].item() != source or not np.array_equal(data["ids"], ids)
-                or not np.array_equal(data["series"], series)):
-            return None
-        if "vecteurs" in data:
-            vecteurs = data["vecteurs"]
-            poids = vecteurs @ vecteurs.T
-            np.fill_diagonal(poids, 0)
-        else:
-            poids = sp.csr_matrix((data["data"], data["indices"], data["indptr"]),
-                                  shape=(len(ids), len(ids))).toarray()
-        return poids, data["groupes"], data["coords"]
-
-
-@st.cache_resource
 def moteur_recherche(fichier, modification):
     return anime_chat.SearchCatalogue(fichier)
 
 
 @st.dialog("Anime Advisor", width="large")
-def panneau_conseil(catalogue, poids, fichiers, source, selection, exclusions, vus, preferences, profile, filters):
+def panneau_conseil(catalogue, poids, source, selection, exclusions, vus, preferences, profile, filters):
     history = st.session_state.setdefault("adviser_history", [])
     if not history:
         st.write("Find anime that fit your tastes and see why each one might appeal to you. "
@@ -207,15 +137,13 @@ def panneau_conseil(catalogue, poids, fichiers, source, selection, exclusions, v
     inedits = {int(catalogue.ids[i]) for g, i in catalogue.entrees.items() if g not in groupes_vus}
     ranks = {}
     with st.spinner("Finding titles for your request…"):
-        for name in ["EASE", *fichiers]:
+        for name in demo_methods.available_methods():
             if not selection:
                 break
             matrix = poids
             if name != "EASE":
-                file = fichiers[name]
-                if not file.is_file():
-                    continue
-                bundle = charger_comparaison(file, file.stat().st_mtime_ns, catalogue.ids, catalogue.series, source)
+                bundle = charger_carte(name, poids, catalogue, config.MODELS_DIR / "ease_demo.npz",
+                                       config.CONTENT_DIR / "series.csv", source)
                 if bundle is None:
                     continue
                 matrix = bundle[0]
@@ -226,10 +154,9 @@ def panneau_conseil(catalogue, poids, fichiers, source, selection, exclusions, v
         metrics = {}
         for _, row in results[results.split == "val"].iterrows():
             if str(json.loads(row.params).get("donnees")) == str(source):
-                for prefix, name in (("ease (kaggle)", "EASE"), ("item_knn", "Item-KNN"),
-                                     ("synopsis_embeddings", "Synopsis (BGE)")):
-                    if row.methode.startswith(prefix):
-                        metrics[name] = round(row["ndcg@10"], 3)
+                name = demo_methods.RUN_LABELS.get(row.methode.removesuffix(" (kaggle)"))
+                if name:
+                    metrics[name] = round(row["ndcg@10"], 3)
         try:
             answer = anime_chat.advise(moteur_recherche(config.ANIME_CSV, config.ANIME_CSV.stat().st_mtime_ns),
                                        eligible, ranks, profile, filters, metrics, history, question, session_key,
@@ -252,15 +179,45 @@ def afficher():
         else:
             st.error("This sign-in request expired or was already used. Reconnect in the original tab.")
         return
-    titres_pages = ["More Like My Favourites", "MyAnimeList Recommendations"]
-    onglet_favoris, onglet_mal = st.tabs(titres_pages, key="recommendation_page", on_change="rerun")
+    titres_pages = ["More Like My Favourites", "MyAnimeList Recommendations", "Results", "Credits"]
+    onglet_favoris, onglet_mal, resultats, credits = st.tabs(titres_pages, key="recommendation_page", on_change="rerun")
+    page = st.session_state.recommendation_page
+    if page != st.session_state.get("last_sidebar_page"):
+        st.session_state.last_sidebar_page = page
+        if not credits.open:
+            # Streamlit gives the browser's last manual toggle priority over initial_sidebar_state.
+            selector = '[data-testid="stSidebarCollapseButton"] button' if resultats.open else '[data-testid="stExpandSidebarButton"]'
+            st.html(f"""<script>
+                requestAnimationFrame(() => document.querySelector('{selector}')?.click());
+            </script>""", unsafe_allow_javascript=True)
+    if resultats.open or credits.open:
+        for key in ("originality", "min_rating", "methods_displayed", "catalogue_background"):
+            if key in st.session_state:
+                st.session_state[key] = st.session_state[key]
+        def ouvrir_conseiller():
+            st.session_state.recommendation_page = st.session_state.get("previous_recommendation_page", titres_pages[0])
+            st.session_state.open_adviser = True
+        if credits.open:
+            from credits_page import afficher as afficher_credits
+            with credits:
+                afficher_credits()
+        else:
+            import results_page
+            with st.sidebar.container(key="adviser_launcher"):
+                st.button("Anime Advisor", key="results_adviser", type="primary", on_click=ouvrir_conseiller)
+            with resultats:
+                results_page.afficher()
+        return
     depuis_mal = onglet_mal.open
+    st.session_state.previous_recommendation_page = titres_pages[int(depuis_mal)]
     with onglet_mal if depuis_mal else onglet_favoris:
         st.title(titres_pages[1] if depuis_mal else titres_pages[0])
         afficher_recommandations(depuis_mal)
 
 
 def afficher_recommandations(depuis_mal):
+    from demo_catalogue import charger_audiences, charger_notes
+
     chemin = config.MODELS_DIR / "ease_demo.npz"
     if not chemin.is_file():
         st.error("The local model is missing. Follow the model export instructions in the README.")
@@ -290,30 +247,39 @@ def afficher_recommandations(depuis_mal):
                                   config.ANIME_CSV.stat().st_mtime_ns)
     with st.sidebar.container(key="adviser_launcher"):
         ouvrir_chat = st.button("Anime Advisor", type="primary")
+    ouvrir_chat = st.session_state.pop("open_adviser", False) or ouvrir_chat
     st.sidebar.header("Recommendation settings")
     originalite = st.sidebar.slider(
         "Originality · popular series to exclude", 0, 95, value=25 if audiences else 0,
-        step=5, format="%d%%", disabled=not audiences,
-        help="Move right to exclude more of the most popular series. At 0% the full catalogue is eligible.")
+        step=5, format="%d%%", disabled=not audiences, key="originality")
+    st.sidebar.caption("Popularity is the MAL member count of a series’ most-followed entry. "
+                       "At 0%, popularity has no effect. At 75%, methods choose from roughly "
+                       "the least popular quarter of series with a known audience.")
     exclusions_classement = set(exclus)
     if originalite and audiences:
         plafond = np.percentile(list(audiences.values()), 100 - originalite)
         exclusions_classement.update(g for g in catalogue.entrees
                                      if g not in audiences or audiences[g] > plafond)
-        st.sidebar.caption(f"Up to {int(plafond):,} MAL members on the most-followed entry of each series.")
+        st.sidebar.caption(f"At {originalite}%, series with up to {int(plafond):,} MAL members qualify.")
     notes = charger_notes(config.ANIME_CSV, config.ANIME_CSV.stat().st_mtime_ns)
     note_min = st.sidebar.slider(
-        "Minimum community rating", 0.0, 10.0, 0.0, step=0.1, format="%.1f / 10",
+        "Minimum community rating", 0.0, 10.0, 0.0, step=0.1, format="%.1f / 10", key="min_rating",
         help="Uses the community score of the entry shown in the results. "
              "At 0 the filter is off. Above 0, unrated entries are excluded.")
     if note_min:
         exclusions_classement.update(g for g, i in catalogue.entrees.items()
                                      if notes.get(ids[i], 0) < note_min)
     st.subheader("Compare recommendation maps")
-    fichiers = {"Item-KNN": config.MODELS_DIR / "comparison" / "item_knn.npz",
-                "Synopsis (BGE)": config.MODELS_DIR / "comparison" / "bge.npz"}
-    disponibles = ["EASE", *(nom for nom, fichier in fichiers.items() if fichier.is_file())]
-    choix = st.sidebar.multiselect("Methods to display", disponibles, default=disponibles[:2], max_selections=2)
+    disponibles = demo_methods.available_methods()
+    if depuis_mal:
+        st.write("Each method starts from series in your MAL list. When ratings are available, "
+                 "series that meet your personal cutoff contribute, and higher ratings carry more weight.")
+    else:
+        st.write("Each method starts from the favourites you choose. Each favourite has equal weight, "
+                 "but the methods look for different connections.")
+    par_defaut = ["EASE", "Hybrid Ranker"] if "Hybrid Ranker" in disponibles else disponibles[:2]
+    choix = st.sidebar.multiselect("Methods to display", disponibles, default=par_defaut, max_selections=2,
+                                   key="methods_displayed")
     entries = st.session_state.get("mal_entries", {}) if depuis_mal else {}
     identite = (depuis_mal, tuple(selection), tuple(sorted(entries.items())))
     if identite != st.session_state.get("adviser_profile"):
@@ -332,7 +298,7 @@ def afficher_recommandations(depuis_mal):
             profile["highest_ratings"] = rated[-15:][::-1]
             profile["lowest_ratings"] = rated[:15]
             profile["dropped"] = sorted({title for _, title, status in ratings if status == "dropped"})[:20]
-        panneau_conseil(catalogue, poids, fichiers, source, selection, exclusions_classement, exclus, preferences,
+        panneau_conseil(catalogue, poids, source, selection, exclusions_classement, exclus, preferences,
                         profile, {"originality_percent": originalite, "minimum_community_rating": note_min,
                                   "displayed_methods_left_to_right": choix})
     if not choix:
@@ -340,32 +306,24 @@ def afficher_recommandations(depuis_mal):
         return
     st.caption("Blue diamonds mark your history or favourites. Numbered orange circles mark each "
                "method’s own top picks. Hover for titles and scroll to zoom. Compare the neighbours "
-               "around a series: each map has its own coordinate system.")
-    fond = st.checkbox("Show the rest of the catalogue", value=True)
-    descriptions = {"EASE": "Learned relationships between titles in viewing histories.",
-                    "Item-KNN": "Neighbourhoods based on titles watched by the same people.",
-                    "Synopsis (BGE)": "Neighbourhoods based on similar story descriptions."}
+               "around a series. Nearby points show similar series for that method. The numbers give "
+               "the recommendation order calculated before the map is drawn.")
+    fond = st.checkbox("Show the rest of the catalogue", value=True, key="catalogue_background")
     classements = []
     for nom, colonne in zip(choix, st.columns(len(choix))):
         with colonne:
-            st.subheader(nom)
-            st.caption(descriptions[nom])
-            if nom == "EASE":
-                groupes, coords = charger_positions(poids, catalogue, chemin, chemin.stat().st_mtime_ns,
-                                                    fichier_series.stat().st_mtime_ns)
-                matrice = poids
-            else:
-                fichier = fichiers[nom]
-                modele = charger_comparaison(fichier, fichier.stat().st_mtime_ns,
-                                             ids, catalogue.series, source)
-                if modele is None:
-                    st.warning("This map uses another catalogue. Rebuild it with scripts/prepare_comparison_maps.py.")
-                    continue
-                matrice, groupes, coords = modele
+            st.subheader(expanded(nom))
+            modele = charger_carte(nom, poids, catalogue, chemin, fichier_series, source)
+            if modele is None:
+                st.warning("This map uses another catalogue. Rebuild it with scripts/prepare_comparison_maps.py.")
+                continue
+            matrice, groupes, coords = modele
             recommandations = catalogue.recommander(matrice, selection, exclusions_classement,
                                                      preferences=preferences) if selection else []
             points = ease_map.donnees_carte(catalogue, groupes, coords, etiquettes, exclus, recommandations)
-            st.altair_chart(ease_map.graphique(points, fond), theme=None, key=f"map_{nom}")
+            raison_label = demo_methods.contribution_label(nom)
+            st.altair_chart(ease_map.graphique(points, fond, raison_label), theme=None, key=f"map_{nom}")
+            st.write(demo_methods.DESCRIPTIONS[nom])
             if recommandations:
                 meilleurs, raisons = zip(*recommandations)
                 classements.append(set(meilleurs))
@@ -373,7 +331,7 @@ def afficher_recommandations(depuis_mal):
                                         "Recommended anime": [etiquettes[i] for i in meilleurs],
                                         "MAL members": [audiences.get(catalogue.series[i]) for i in meilleurs],
                                         "Community rating / 10": [notes.get(ids[i]) for i in meilleurs],
-                                        "Strongest contribution": [etiquettes[i] for i in raisons]})
+                                        raison_label: [etiquettes[i] for i in raisons]})
                 st.dataframe(tableau, hide_index=True)
             elif selection:
                 st.info("No unseen series matched these settings. Try lowering the minimum rating or originality."
@@ -385,3 +343,8 @@ def afficher_recommandations(depuis_mal):
 
 if __name__ == "__main__":
     afficher()
+else:
+    from starlette.middleware import Middleware
+    from loading_screen import LoadingScreen
+
+    app = st.App(__file__, middleware=[Middleware(LoadingScreen)])

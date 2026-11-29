@@ -4,6 +4,9 @@ import csv
 from collections import defaultdict
 
 import numpy as np
+from methods.profile_models import ALSProfile
+from methods.hybrid import HybridRanker
+from scipy import sparse
 
 
 class CatalogueSeries:
@@ -40,11 +43,16 @@ class CatalogueSeries:
         sources = defaultdict(list)
         for index in selection:
             sources[self.series[index]].append(index)
+        if not sources:
+            return []
+        hybride = isinstance(poids, HybridRanker)
+        modele = poids.models[0] if hybride else poids
         scores = np.zeros(len(self.ids), dtype=np.float64)
         contribution_max = np.full(len(self.ids), -np.inf)
         raisons = np.zeros(len(self.ids), dtype=int)
+        contribution_als = poids.contributions(selection) if isinstance(poids, ALSProfile) else None
         for groupe, indices in sources.items():
-            contribution = poids[indices].mean(axis=0)
+            contribution = contribution_als(indices) if contribution_als else modele[indices].mean(axis=0)
             if preferences is not None:
                 contribution *= preferences[groupe]
             scores += contribution
@@ -53,9 +61,15 @@ class CatalogueSeries:
             contribution_max[masque] = contribution[masque]
 
         deja = {self.groupe(i) for i in exclus_mal} | set(sources)
+        if hybride:
+            profil = np.zeros(len(self.ids), np.float32)
+            for groupe, indices in sources.items():
+                profil[indices] = (preferences[groupe] if preferences is not None else 1) / len(indices)
+            exclus = np.array([[g in deja for g in self.series]])
+            scores = poids.predict(sparse.csr_matrix(profil[None, :]), exclus)[0]
         resultats = []
         for i in np.argsort(-scores, kind="stable"):
-            if scores[i] <= 0:
+            if not np.isfinite(scores[i]) or (not hybride and scores[i] <= 0):
                 break
             groupe = self.series[i]
             if groupe not in deja:

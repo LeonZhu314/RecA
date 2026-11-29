@@ -57,7 +57,7 @@ def donnees_carte(catalogue, groupes, coords, etiquettes, vus, recommandations):
     return pd.DataFrame(lignes, columns=["x", "y", "title", "status", "rank", "reason"])
 
 
-def graphique(points, afficher_fond):
+def graphique(points, afficher_fond, raison_label="Strongest contribution"):
     fond = "#192433"
     domaine_x = [float(points.x.min()) - 1, float(points.x.max()) + 1]
     domaine_y = [float(points.y.min()) - 1, float(points.y.max()) + 1]
@@ -74,7 +74,7 @@ def graphique(points, afficher_fond):
         domain=statuts, range=["circle", "diamond", "circle"]), legend=None)
     info = [alt.Tooltip("title:N", title="Series"), alt.Tooltip("status:N", title="Status")]
     info_rec = [*info, alt.Tooltip("rank:Q", title="Rank", format="d"),
-                alt.Tooltip("reason:N", title="Strongest contribution")]
+                alt.Tooltip("reason:N", title=raison_label)]
     couches = []
     for statut, taille, opacite in [("Catalogue", 21, 0.8), ("Watched", 145, 1), ("Recommended", 325, 1)]:
         details = info_rec if statut == "Recommended" else info

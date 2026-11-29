@@ -1,0 +1,38 @@
+.anime-startup-bar {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
+}
+.anime-startup-bar,
+[data-testid="stStatusWidget"] [role="img"][aria-label="Running..."],
+[data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"] {
+    display: block;
+    width: 5rem;
+    height: 0.4rem;
+    margin: 0;
+    overflow: hidden;
+    border-radius: 1rem;
+    background: #c3d3f5;
+}
+[data-testid="stStatusWidgetRunningManIcon"],
+[data-testid="stStatusWidgetNewYearsIcon"],
+[data-testid="stStatusWidget"] [aria-label="Running..."] > *,
+[data-testid="stStatusWidgetRunningIcon"] > * { display: none !important; }
+.anime-startup-bar::after,
+[data-testid="stStatusWidgetRunningIcon"]::after {
+    content: "";
+    display: block;
+    height: 100%;
+    width: 40%;
+    border-radius: inherit;
+    background: #1247dc;
+    animation: anime-loading 1.2s ease-in-out infinite alternate;
+}
+@keyframes anime-loading {
+    from { transform: translateX(0); }
+    to { transform: translateX(150%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .anime-startup-bar::after,
+    [data-testid="stStatusWidgetRunningIcon"]::after { animation: none; }
+}
